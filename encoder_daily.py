@@ -56,10 +56,31 @@ AUDIO_CODEC_KW = [
     "mp3", "aac", "opus", "flac", "vorbis", "codec",
 ]
 
-# 【新增】视频编码器黑名单（可选，防止英文源同类误杀）
+# 【新增】视频编码器黑名单
 VIDEO_CODEC_KW = [
     "video encoder", "video encoders", "video encoding", "video codec",
     "hevc", "h.264", "h.265", "av1", "视频编码器", "视频编码",
+]
+
+# 【新增】AI 模型架构 / 神经网络编码器黑名单（排除 Causal-Encoder-Decoder 这类）
+AI_MODEL_KW = [
+    "causal-encoder-decoder", "causal encoder decoder",
+    "encoder-decoder", "encoder decoder", "encdec",
+    "transformer", "attention", "self-attention",
+    "llm", "大模型", "大语言模型", "语言模型", "生成式",
+    "token", "tokens", "embedding", "fine-tune", "fine tuning",
+    "模型架构", "神经网络", "深度学习", "neural network",
+    "hbm", "显存", "参数量", "激活量", "稀疏激活",
+    "gpt", "bert", "llama", "qwen", "gemini", "claude",
+]
+
+# 【新增】硬件上下文词（正向信号），要求文本里必须有其一才保留
+HARDWARE_KW = [
+    "旋转", "绝对值", "增量", "磁", "光电", "霍尔", "轴", "转速", "角度",
+    "位置", "伺服", "电机", "运动控制", "机械臂", "传感器", "分辨率", "精度",
+    "rotary", "absolute", "incremental", "magnetic", "optical", "hall",
+    "shaft", "speed", "angle", "position", "servo", "motor",
+    "motion control", "robot", "sensor", "resolution", "accuracy",
 ]
 
 NEW_KW = [
@@ -95,9 +116,19 @@ def hit(text, kws):
     return any(k.lower() in t for k in kws)
 
 
-# 【新增】音频/语音编码器判定
+# 【新增】音频/语音编码器判定（精确短语 + audio/encoder 共现）
 def is_audio_codec(text):
-    return hit(text, AUDIO_CODEC_KW)
+    t = text.lower()
+    if hit(t, AUDIO_CODEC_KW):
+        return True
+    has_audio = any(w in t for w in ["audio", "speech", "voice", "音频", "语音", "声音"])
+    has_enc = any(w in t for w in ["encoder", "encoders", "encoding", "编码器", "编码"])
+    return has_audio and has_enc
+
+
+# 【新增】AI 模型架构判定
+def is_ai_model(text):
+    return hit(text, AI_MODEL_KW)
 
 
 def score_item(title, summary):
@@ -135,12 +166,9 @@ def clean_html(raw_html):
     """彻底清理 HTML 标签和多余字符"""
     if not raw_html:
         return ""
-    # 移除 HTML 标签
     cleanr = re.compile('<.*?>')
     cleantext = re.sub(cleanr, '', raw_html)
-    # 替换 HTML 实体 (比如 &nbsp;, &amp;)
     cleantext = html.unescape(cleantext)
-    # 替换不间断空格
     cleantext = cleantext.replace('\xa0', ' ')
     return cleantext.strip()
 
@@ -150,7 +178,6 @@ items = []
 for feed_url in FEEDS:
     try:
         feed = feedparser.parse(feed_url)
-        # 获取源名字
         source_title = feed.feed.get("title", feed_url)
 
         for e in feed.entries[:30]:
@@ -158,11 +185,11 @@ for feed_url in FEEDS:
             raw_summary = e.get("summary", "") or e.get("description", "")
             link = e.get("link", "")
 
-            # 【清洗 1】处理 Google News 恶心的标题格式（通常是 "标题 - 媒体名"）
+            # 【清洗 1】处理 Google News 标题格式（"标题 - 媒体名"）
             if "Google" in source_title and " - " in raw_title:
                 title_parts = raw_title.rsplit(" - ", 1)
                 title = title_parts[0].strip()
-                real_source = title_parts[1].strip()  # 提取真实的媒体名
+                real_source = title_parts[1].strip()
             else:
                 title = raw_title.strip()
                 real_source = source_title
@@ -177,8 +204,14 @@ for feed_url in FEEDS:
             if not hit(text, ENCODER_KW):
                 continue
 
-            # 【新增】排除音频/语音编码器、视频编码器类条目
-            if is_audio_codec(text) or hit(text, VIDEO_CODEC_KW):
+            # 【修改】三重拦截：音频/视频编码器 + AI 模型架构
+            if is_audio_codec(text) or hit(text, VIDEO_CODEC_KW) or is_ai_model(text):
+                print("FILTERED(audio/video/ai):", title)
+                continue
+
+            # 【新增】必须有硬件上下文词，否则丢弃（防裸 encoder 误匹配）
+            if not hit(text, HARDWARE_KW):
+                print("FILTERED(no-hw):", title)
                 continue
 
             sc = score_item(title, summary)
@@ -212,7 +245,6 @@ seen = set()
 uniq = []
 
 for it in sorted(items, key=lambda x: (x["score"], x["ts"]), reverse=True):
-    # 提取纯文字前 40 个字符作为唯一标识，忽略标点和来源后缀
     key = re.sub(r'\W+', '', it["title"].lower())[:40]
     if key in seen:
         continue
