@@ -23,17 +23,18 @@ FEEDS = [
     "https://www.designworldonline.com/feed/",
     "https://www.eetimes.com/feed/",
     "https://www.edn.com/feed/",
-    "https://www.automationworld.com/rss.xml","https://rsshub.app/twitter/keyword/encoder%20OR%20servo"
+    "https://www.automationworld.com/rss.xml",
+    "https://rsshub.app/twitter/keyword/encoder%20OR%20servo",
 ]
 
-# 【优化】移除了过于宽泛的词汇（如单纯机器人、传感器），保留核心词
+# 编码器核心词（含你新增的肉夹馍 / 深圳ts）
 ENCODER_KW = [
     "编码器", "旋转编码器", "绝对值编码器", "增量式编码器", "磁编码器", "光编码器",
     "光电编码器", "电容编码器", "电感编码器", "中空轴", "多圈", "单圈", "伺服编码器",
     "电机编码器", "位置传感器", "角度传感器", "旋变", "多摩川", "海德汉", "雷尼绍",
     "堡盟", "西克", "倍加福", "图尔克", "易福门", "库伯勒", "禹衡", "奥通", "瑞普",
     "汇川", "禾川", "埃斯顿", "鸣志", "雷赛", "步科", "纳芯微", "赛卓", "麦歌恩",
-    "多维科技", "矽睿", "明皜", "伺服电机", "运动控制", "机械臂",肉夹馍，深圳ts,
+    "多维科技", "矽睿", "明皜", "伺服电机", "运动控制", "机械臂", "肉夹馍", "深圳ts",
 
     "encoder", "rotary encoder", "absolute encoder", "incremental encoder",
     "magnetic encoder", "optical encoder", "capacitive encoder", "inductive encoder",
@@ -47,7 +48,7 @@ ENCODER_KW = [
     "servo drive", "stepper motor", "motion control", "actuator"
 ]
 
-# 【新增】音频/语音编码器黑名单（上下文组合词，不含裸 encoder，避免误杀磁电编码器）
+# 音频/语音编码器黑名单
 AUDIO_CODEC_KW = [
     "audio encoder", "audio encoders", "audio encoding", "audio codec",
     "speech encoder", "speech encoders", "speech recognition",
@@ -56,13 +57,13 @@ AUDIO_CODEC_KW = [
     "mp3", "aac", "opus", "flac", "vorbis", "codec",
 ]
 
-# 【新增】视频编码器黑名单
+# 视频编码器黑名单
 VIDEO_CODEC_KW = [
     "video encoder", "video encoders", "video encoding", "video codec",
     "hevc", "h.264", "h.265", "av1", "视频编码器", "视频编码",
 ]
 
-# 【新增】AI 模型架构 / 神经网络编码器黑名单（排除 Causal-Encoder-Decoder 这类）
+# AI 模型架构 / 神经网络编码器黑名单
 AI_MODEL_KW = [
     "causal-encoder-decoder", "causal encoder decoder",
     "encoder-decoder", "encoder decoder", "encdec",
@@ -74,10 +75,11 @@ AI_MODEL_KW = [
     "gpt", "bert", "llama", "qwen", "gemini", "claude",
 ]
 
-# 【新增】硬件上下文词（正向信号），要求文本里必须有其一才保留
+# 硬件上下文词（正向信号），含你新增的肉夹馍 / 深圳ts
 HARDWARE_KW = [
     "旋转", "绝对值", "增量", "磁", "光电", "霍尔", "轴", "转速", "角度",
     "位置", "伺服", "电机", "运动控制", "机械臂", "传感器", "分辨率", "精度",
+    "肉夹馍", "深圳ts",
     "rotary", "absolute", "incremental", "magnetic", "optical", "hall",
     "shaft", "speed", "angle", "position", "servo", "motor",
     "motion control", "robot", "sensor", "resolution", "accuracy",
@@ -116,7 +118,6 @@ def hit(text, kws):
     return any(k.lower() in t for k in kws)
 
 
-# 【新增】音频/语音编码器判定（精确短语 + audio/encoder 共现）
 def is_audio_codec(text):
     t = text.lower()
     if hit(t, AUDIO_CODEC_KW):
@@ -126,7 +127,6 @@ def is_audio_codec(text):
     return has_audio and has_enc
 
 
-# 【新增】AI 模型架构判定
 def is_ai_model(text):
     return hit(text, AI_MODEL_KW)
 
@@ -185,7 +185,7 @@ for feed_url in FEEDS:
             raw_summary = e.get("summary", "") or e.get("description", "")
             link = e.get("link", "")
 
-            # 【清洗 1】处理 Google News 标题格式（"标题 - 媒体名"）
+            # 清洗 1：处理 Google News 标题格式（"标题 - 媒体名"）
             if "Google" in source_title and " - " in raw_title:
                 title_parts = raw_title.rsplit(" - ", 1)
                 title = title_parts[0].strip()
@@ -194,7 +194,7 @@ for feed_url in FEEDS:
                 title = raw_title.strip()
                 real_source = source_title
 
-            # 【清洗 2】清理摘要中的 HTML 标签和 nbsp;
+            # 清洗 2：清理摘要中的 HTML 标签和 nbsp;
             summary = clean_html(raw_summary)[:250]
 
             if not link or not title:
@@ -204,12 +204,12 @@ for feed_url in FEEDS:
             if not hit(text, ENCODER_KW):
                 continue
 
-            # 【修改】三重拦截：音频/视频编码器 + AI 模型架构
+            # 三重拦截：音频/视频编码器 + AI 模型架构
             if is_audio_codec(text) or hit(text, VIDEO_CODEC_KW) or is_ai_model(text):
                 print("FILTERED(audio/video/ai):", title)
                 continue
 
-            # 【新增】必须有硬件上下文词，否则丢弃（防裸 encoder 误匹配）
+            # 必须有硬件上下文词，否则丢弃
             if not hit(text, HARDWARE_KW):
                 print("FILTERED(no-hw):", title)
                 continue
@@ -240,7 +240,7 @@ for feed_url in FEEDS:
     except Exception as ex:
         print("feed error:", feed_url, ex)
 
-# 【清洗 3】强化去重逻辑（针对 Google News 的转载新闻）
+# 清洗 3：强化去重逻辑（针对 Google News 的转载新闻）
 seen = set()
 uniq = []
 
