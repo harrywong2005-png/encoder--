@@ -16,6 +16,7 @@ SMTP_PASS = os.getenv("SMTP_PASS")
 MAIL_TO = os.getenv("MAIL_TO", "harrywong2005@126.com")
 
 FEEDS = [
+    # —— 编码器 / 伺服 相关 ——
     "https://news.google.com/rss/search?q=%E7%BC%96%E7%A0%81%E5%99%A8+OR+%E4%BC%BA%E6%9C%8D%E7%94%B5%E6%9C%BA+OR+%E8%BF%90%E5%8A%A8%E6%8E%A7%E5%88%B6+when:7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
     "https://news.google.com/rss/search?q=encoder+OR+servo+OR+actuator+when:7d&hl=en-US&gl=US&ceid=US:en",
     "https://spectrum.ieee.org/feeds/topic/robotics.rss",
@@ -26,6 +27,14 @@ FEEDS = [
     "https://www.edn.com/feed/",
     "https://www.automationworld.com/rss.xml",
     "https://rsshub.app/twitter/keyword/encoder%20OR%20servo",
+
+    # 【新增】肉夹馍 / 深圳ts 专门源（Google News）
+    "https://news.google.com/rss/search?q=%E8%82%89%E5%A4%B9%E9%A6%8D+when:7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
+    "https://news.google.com/rss/search?q=%E6%B7%B1%E5%9C%B3ts+when:7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
+
+    # 【新增】肉夹馍 / 深圳ts 专门源（RSSHub Twitter）
+    "https://rsshub.app/twitter/keyword/%E8%82%89%E5%A4%B9%E9%A6%8D",
+    "https://rsshub.app/twitter/keyword/%E6%B7%B1%E5%9C%B3ts",
 ]
 
 ENCODER_KW = [
@@ -168,7 +177,6 @@ def clean_html(raw_html):
     return cleantext.strip()
 
 
-# 【新增】来源识别：按 URL 判断是否为 Twitter/RSSHub 源
 def source_label(feed_url, fallback):
     u = feed_url.lower()
     if "rsshub" in u or "twitter" in u or "x.com" in u:
@@ -184,7 +192,6 @@ for feed_url in FEEDS:
         feed = feedparser.parse(feed_url)
         source_title = feed.feed.get("title", feed_url)
 
-        # 【新增】每个源的抓取概况日志
         print(f"[FEED] {feed_url}")
         print(f"       entries={len(feed.entries)} bozo={feed.bozo} "
               f"status={feed.get('status')} source_title={source_title!r}")
@@ -194,7 +201,6 @@ for feed_url in FEEDS:
             raw_summary = e.get("summary", "") or e.get("description", "")
             link = e.get("link", "")
 
-            # 【新增】Twitter 源原始条目日志
             if is_twitter:
                 print("  [TW] raw:", (raw_title or "")[:80])
 
@@ -238,7 +244,6 @@ for feed_url in FEEDS:
             elif getattr(e, "updated_parsed", None):
                 ts = dt.datetime(*e.updated_parsed[:6], tzinfo=dt.timezone.utc).timestamp()
 
-            # 【新增】来源打标：Twitter 源统一显示为 Twitter/RSSHub
             final_source = source_label(feed_url, real_source)
 
             items.append({
@@ -258,7 +263,6 @@ for feed_url in FEEDS:
     except Exception as ex:
         print("feed error:", feed_url, ex)
 
-# 【新增】按来源统计，确认 Twitter 是否真的进了 items
 print("\n[SUMMARY] items by source:")
 for src, cnt in Counter(it["source"] for it in items).most_common():
     print(f"  {src}: {cnt}")
