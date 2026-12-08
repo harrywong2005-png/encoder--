@@ -34,7 +34,7 @@ ENCODER_KW = [
     "堡盟", "西克", "倍加福", "图尔克", "易福门", "库伯勒", "禹衡", "奥通", "瑞普",
     "汇川", "禾川", "埃斯顿", "鸣志", "雷赛", "步科", "纳芯微", "赛卓", "麦歌恩",
     "多维科技", "矽睿", "明皜", "伺服电机", "运动控制", "机械臂",
-    
+
     "encoder", "rotary encoder", "absolute encoder", "incremental encoder",
     "magnetic encoder", "optical encoder", "capacitive encoder", "inductive encoder",
     "hollow shaft", "multi-turn", "single-turn", "servo encoder", "motor encoder",
@@ -45,6 +45,21 @@ ENCODER_KW = [
     "dynapar", "encoder products", "us digital", "cui devices", "broadcom",
     "ic-haus", "netzer", "zettlex", "celera motion", "gurley", "servo motor",
     "servo drive", "stepper motor", "motion control", "actuator"
+]
+
+# 【新增】音频/语音编码器黑名单（上下文组合词，不含裸 encoder，避免误杀磁电编码器）
+AUDIO_CODEC_KW = [
+    "audio encoder", "audio encoders", "audio encoding", "audio codec",
+    "speech encoder", "speech encoders", "speech recognition",
+    "voice encoder", "voice codec",
+    "音频编码器", "音频编码", "语音编码器", "语音编码", "语音识别", "音频编解码",
+    "mp3", "aac", "opus", "flac", "vorbis", "codec",
+]
+
+# 【新增】视频编码器黑名单（可选，防止英文源同类误杀）
+VIDEO_CODEC_KW = [
+    "video encoder", "video encoders", "video encoding", "video codec",
+    "hevc", "h.264", "h.265", "av1", "视频编码器", "视频编码",
 ]
 
 NEW_KW = [
@@ -74,9 +89,16 @@ PAPER_KW = [
     "paper", "patent", "study", "research", "journal", "conference",
 ]
 
+
 def hit(text, kws):
     t = text.lower()
     return any(k.lower() in t for k in kws)
+
+
+# 【新增】音频/语音编码器判定
+def is_audio_codec(text):
+    return hit(text, AUDIO_CODEC_KW)
+
 
 def score_item(title, summary):
     text = f"{title} {summary}"
@@ -95,6 +117,7 @@ def score_item(title, summary):
         s += 1
     return s
 
+
 def classify(title, summary):
     text = f"{title} {summary}"
     if hit(text, NEW_KW):
@@ -106,6 +129,7 @@ def classify(title, summary):
     if hit(text, TECH_KW):
         return "技术"
     return "其他"
+
 
 def clean_html(raw_html):
     """彻底清理 HTML 标签和多余字符"""
@@ -119,6 +143,7 @@ def clean_html(raw_html):
     # 替换不间断空格
     cleantext = cleantext.replace('\xa0', ' ')
     return cleantext.strip()
+
 
 items = []
 
@@ -137,7 +162,7 @@ for feed_url in FEEDS:
             if "Google" in source_title and " - " in raw_title:
                 title_parts = raw_title.rsplit(" - ", 1)
                 title = title_parts[0].strip()
-                real_source = title_parts[1].strip() # 提取真实的媒体名
+                real_source = title_parts[1].strip()  # 提取真实的媒体名
             else:
                 title = raw_title.strip()
                 real_source = source_title
@@ -150,6 +175,10 @@ for feed_url in FEEDS:
 
             text = f"{title} {summary}"
             if not hit(text, ENCODER_KW):
+                continue
+
+            # 【新增】排除音频/语音编码器、视频编码器类条目
+            if is_audio_codec(text) or hit(text, VIDEO_CODEC_KW):
                 continue
 
             sc = score_item(title, summary)
@@ -184,7 +213,7 @@ uniq = []
 
 for it in sorted(items, key=lambda x: (x["score"], x["ts"]), reverse=True):
     # 提取纯文字前 40 个字符作为唯一标识，忽略标点和来源后缀
-    key = re.sub(r'\W+', '', it["title"].lower())[:40] 
+    key = re.sub(r'\W+', '', it["title"].lower())[:40]
     if key in seen:
         continue
     seen.add(key)
@@ -219,8 +248,8 @@ for c in cat_order:
         summary = html.escape(it["summary"])
         source = html.escape(it["source"])
         pub = html.escape(it["published"])
-        link = it["link"]  
-        
+        link = it["link"]
+
         parts.append(
             f'<li style="margin-bottom:12px;">'
             f'<a href="{link}" target="_blank" style="font-weight:bold;text-decoration:none;color:#333;">{title}</a>'
