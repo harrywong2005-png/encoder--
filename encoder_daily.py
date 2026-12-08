@@ -23,7 +23,7 @@ FEEDS = [
     "https://www.designworldonline.com/feed/",
     "https://www.eetimes.com/feed/",
     "https://www.edn.com/feed/",
-    "https://www.automationworld.com/rss.xml",
+    "https://www.automationworld.com/rss.xml","https://rsshub.app/twitter/keyword/encoder%20OR%20servo"
 ]
 
 # 【优化】移除了过于宽泛的词汇（如单纯机器人、传感器），保留核心词
@@ -33,7 +33,7 @@ ENCODER_KW = [
     "电机编码器", "位置传感器", "角度传感器", "旋变", "多摩川", "海德汉", "雷尼绍",
     "堡盟", "西克", "倍加福", "图尔克", "易福门", "库伯勒", "禹衡", "奥通", "瑞普",
     "汇川", "禾川", "埃斯顿", "鸣志", "雷赛", "步科", "纳芯微", "赛卓", "麦歌恩",
-    "多维科技", "矽睿", "明皜", "伺服电机", "运动控制", "机械臂",
+    "多维科技", "矽睿", "明皜", "伺服电机", "运动控制", "机械臂",肉夹馍，深圳ts,
 
     "encoder", "rotary encoder", "absolute encoder", "incremental encoder",
     "magnetic encoder", "optical encoder", "capacitive encoder", "inductive encoder",
