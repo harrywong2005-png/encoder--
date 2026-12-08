@@ -3,6 +3,7 @@ import re
 import html
 import smtplib
 import datetime as dt
+from collections import Counter
 from email.mime.text import MIMEText
 from email.header import Header
 
@@ -27,7 +28,6 @@ FEEDS = [
     "https://rsshub.app/twitter/keyword/encoder%20OR%20servo",
 ]
 
-# 编码器核心词（含你新增的肉夹馍 / 深圳ts）
 ENCODER_KW = [
     "编码器", "旋转编码器", "绝对值编码器", "增量式编码器", "磁编码器", "光编码器",
     "光电编码器", "电容编码器", "电感编码器", "中空轴", "多圈", "单圈", "伺服编码器",
@@ -48,7 +48,6 @@ ENCODER_KW = [
     "servo drive", "stepper motor", "motion control", "actuator"
 ]
 
-# 音频/语音编码器黑名单
 AUDIO_CODEC_KW = [
     "audio encoder", "audio encoders", "audio encoding", "audio codec",
     "speech encoder", "speech encoders", "speech recognition",
@@ -57,13 +56,11 @@ AUDIO_CODEC_KW = [
     "mp3", "aac", "opus", "flac", "vorbis", "codec",
 ]
 
-# 视频编码器黑名单
 VIDEO_CODEC_KW = [
     "video encoder", "video encoders", "video encoding", "video codec",
     "hevc", "h.264", "h.265", "av1", "视频编码器", "视频编码",
 ]
 
-# AI 模型架构 / 神经网络编码器黑名单
 AI_MODEL_KW = [
     "causal-encoder-decoder", "causal encoder decoder",
     "encoder-decoder", "encoder decoder", "encdec",
@@ -75,7 +72,6 @@ AI_MODEL_KW = [
     "gpt", "bert", "llama", "qwen", "gemini", "claude",
 ]
 
-# 硬件上下文词（正向信号），含你新增的肉夹馍 / 深圳ts
 HARDWARE_KW = [
     "旋转", "绝对值", "增量", "磁", "光电", "霍尔", "轴", "转速", "角度",
     "位置", "伺服", "电机", "运动控制", "机械臂", "传感器", "分辨率", "精度",
@@ -163,7 +159,6 @@ def classify(title, summary):
 
 
 def clean_html(raw_html):
-    """彻底清理 HTML 标签和多余字符"""
     if not raw_html:
         return ""
     cleanr = re.compile('<.*?>')
@@ -173,19 +168,36 @@ def clean_html(raw_html):
     return cleantext.strip()
 
 
+# 【新增】来源识别：按 URL 判断是否为 Twitter/RSSHub 源
+def source_label(feed_url, fallback):
+    u = feed_url.lower()
+    if "rsshub" in u or "twitter" in u or "x.com" in u:
+        return "Twitter/RSSHub"
+    return fallback
+
+
 items = []
 
 for feed_url in FEEDS:
+    is_twitter = ("rsshub" in feed_url.lower()) or ("twitter" in feed_url.lower())
     try:
         feed = feedparser.parse(feed_url)
         source_title = feed.feed.get("title", feed_url)
+
+        # 【新增】每个源的抓取概况日志
+        print(f"[FEED] {feed_url}")
+        print(f"       entries={len(feed.entries)} bozo={feed.bozo} "
+              f"status={feed.get('status')} source_title={source_title!r}")
 
         for e in feed.entries[:30]:
             raw_title = e.get("title", "")
             raw_summary = e.get("summary", "") or e.get("description", "")
             link = e.get("link", "")
 
-            # 清洗 1：处理 Google News 标题格式（"标题 - 媒体名"）
+            # 【新增】Twitter 源原始条目日志
+            if is_twitter:
+                print("  [TW] raw:", (raw_title or "")[:80])
+
             if "Google" in source_title and " - " in raw_title:
                 title_parts = raw_title.rsplit(" - ", 1)
                 title = title_parts[0].strip()
@@ -194,7 +206,6 @@ for feed_url in FEEDS:
                 title = raw_title.strip()
                 real_source = source_title
 
-            # 清洗 2：清理摘要中的 HTML 标签和 nbsp;
             summary = clean_html(raw_summary)[:250]
 
             if not link or not title:
@@ -202,45 +213,57 @@ for feed_url in FEEDS:
 
             text = f"{title} {summary}"
             if not hit(text, ENCODER_KW):
+                if is_twitter:
+                    print("  [TW] SKIP(no-encoder-kw):", title[:80])
                 continue
 
-            # 三重拦截：音频/视频编码器 + AI 模型架构
             if is_audio_codec(text) or hit(text, VIDEO_CODEC_KW) or is_ai_model(text):
                 print("FILTERED(audio/video/ai):", title)
                 continue
 
-            # 必须有硬件上下文词，否则丢弃
             if not hit(text, HARDWARE_KW):
                 print("FILTERED(no-hw):", title)
                 continue
 
             sc = score_item(title, summary)
             if sc <= 0:
+                if is_twitter:
+                    print("  [TW] SKIP(score<=0):", title[:80])
                 continue
 
             published = e.get("published", "") or e.get("updated", "")
             ts = 0
-
             if getattr(e, "published_parsed", None):
                 ts = dt.datetime(*e.published_parsed[:6], tzinfo=dt.timezone.utc).timestamp()
             elif getattr(e, "updated_parsed", None):
                 ts = dt.datetime(*e.updated_parsed[:6], tzinfo=dt.timezone.utc).timestamp()
 
+            # 【新增】来源打标：Twitter 源统一显示为 Twitter/RSSHub
+            final_source = source_label(feed_url, real_source)
+
             items.append({
                 "title": title,
                 "link": link,
                 "summary": summary,
-                "source": real_source,
+                "source": final_source,
                 "published": published,
                 "ts": ts,
                 "score": sc,
                 "cat": classify(title, summary),
             })
 
+            if is_twitter:
+                print("  [TW] KEPT:", title[:80], "| cat=", classify(title, summary), "| score=", sc)
+
     except Exception as ex:
         print("feed error:", feed_url, ex)
 
-# 清洗 3：强化去重逻辑（针对 Google News 的转载新闻）
+# 【新增】按来源统计，确认 Twitter 是否真的进了 items
+print("\n[SUMMARY] items by source:")
+for src, cnt in Counter(it["source"] for it in items).most_common():
+    print(f"  {src}: {cnt}")
+print(f"[SUMMARY] total items = {len(items)}\n")
+
 seen = set()
 uniq = []
 
