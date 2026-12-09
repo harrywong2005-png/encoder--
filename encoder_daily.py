@@ -8,7 +8,8 @@ from email.mime.text import MIMEText
 from email.header import Header
 
 import feedparser
-from webless import search_sync
+# 使用 duckduckgo-search 替代 webless，更轻量稳定
+from duckduckgo_search import DDGS
 
 SMTP_HOST = os.getenv("SMTP_HOST", "smtp.126.com")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "465"))
@@ -34,7 +35,7 @@ FEEDS = [
     "https://rsshub.app/twitter/keyword/%E6%B7%B1%E5%9C%B3ts",
 ]
 
-# —— 全网搜索查询词（按需增删）——
+# —— 全网搜索查询词 ——
 SEARCH_QUERIES = [
     "编码器 新品 发布",
     "旋转编码器 2026",
@@ -276,53 +277,58 @@ for feed_url in FEEDS:
 # —— 第二步：全网搜索（新增）——
 print("\n[WEB SEARCH] starting...")
 
-for q in SEARCH_QUERIES:
-    try:
-        result = search_sync(q, limit=10)
-        print(f"[SEARCH] query={q!r} ok={result.ok} hits={len(result.hits)} "
-              f"succeeded={result.succeeded} failed={list(result.failed.keys())}")
+try:
+    with DDGS() as ddgs:
+        for q in SEARCH_QUERIES:
+            try:
+                # 获取搜索结果
+                results = list(ddgs.text(q, max_results=10))
+                print(f"[SEARCH] query={q!r} hits={len(results)}")
 
-        for hit_obj in result.hits:
-            title = (hit_obj.title or "").strip()
-            snippet = (getattr(hit_obj, "snippet", "") or "").strip()
-            link = (hit_obj.url or "").strip()
+                for hit_obj in results:
+                    title = (hit_obj.get("title") or "").strip()
+                    snippet = (hit_obj.get("body") or "").strip()
+                    link = (hit_obj.get("href") or "").strip()
 
-            if not title or not link:
-                continue
+                    if not title or not link:
+                        continue
 
-            summary = clean_html(snippet)[:250]
-            text = f"{title} {summary}"
+                    summary = clean_html(snippet)[:250]
+                    text = f"{title} {summary}"
 
-            if not hit(text, ENCODER_KW):
-                continue
+                    if not hit(text, ENCODER_KW):
+                        continue
 
-            if is_audio_codec(text) or hit(text, VIDEO_CODEC_KW) or is_ai_model(text):
-                print("  [WEB] FILTERED(audio/video/ai):", title[:80])
-                continue
+                    if is_audio_codec(text) or hit(text, VIDEO_CODEC_KW) or is_ai_model(text):
+                        print("  [WEB] FILTERED(audio/video/ai):", title[:80])
+                        continue
 
-            if not hit(text, HARDWARE_KW):
-                print("  [WEB] FILTERED(no-hw):", title[:80])
-                continue
+                    if not hit(text, HARDWARE_KW):
+                        print("  [WEB] FILTERED(no-hw):", title[:80])
+                        continue
 
-            sc = score_item(title, summary)
-            if sc <= 0:
-                continue
+                    sc = score_item(title, summary)
+                    if sc <= 0:
+                        continue
 
-            items.append({
-                "title": title,
-                "link": link,
-                "summary": summary,
-                "source": f"全网搜索({q})",
-                "published": "",
-                "ts": dt.datetime.now(dt.timezone.utc).timestamp(),
-                "score": sc,
-                "cat": classify(title, summary),
-            })
+                    items.append({
+                        "title": title,
+                        "link": link,
+                        "summary": summary,
+                        "source": f"全网搜索({q})",
+                        "published": "",
+                        "ts": dt.datetime.now(dt.timezone.utc).timestamp(),
+                        "score": sc,
+                        "cat": classify(title, summary),
+                    })
 
-            print("  [WEB] KEPT:", title[:80], "| cat=", classify(title, summary), "| score=", sc)
+                    print("  [WEB] KEPT:", title[:80], "| cat=", classify(title, summary), "| score=", sc)
 
-    except Exception as ex:
-        print("[SEARCH] error:", q, ex)
+            except Exception as ex:
+                print("[SEARCH] query error:", q, ex)
+
+except Exception as e:
+    print("[SEARCH] DDGS init error:", e)
 
 # —— 以下逻辑完全不变 ——
 print("\n[SUMMARY] items by source:")
