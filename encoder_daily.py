@@ -8,6 +8,7 @@ from email.mime.text import MIMEText
 from email.header import Header
 
 import feedparser
+from webless import search_sync
 
 SMTP_HOST = os.getenv("SMTP_HOST", "smtp.126.com")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "465"))
@@ -15,8 +16,8 @@ SMTP_USER = os.getenv("SMTP_USER")
 SMTP_PASS = os.getenv("SMTP_PASS")
 MAIL_TO = os.getenv("MAIL_TO", "harrywong2005@126.com")
 
+# —— 原有静态 RSS 源保留 ——
 FEEDS = [
-    # —— 编码器 / 伺服 相关 ——
     "https://news.google.com/rss/search?q=%E7%BC%96%E7%A0%81%E5%99%A8+OR+%E4%BC%BA%E6%9C%8D%E7%94%B5%E6%9C%BA+OR+%E8%BF%90%E5%8A%A8%E6%8E%A7%E5%88%B6+when:7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
     "https://news.google.com/rss/search?q=encoder+OR+servo+OR+actuator+when:7d&hl=en-US&gl=US&ceid=US:en",
     "https://spectrum.ieee.org/feeds/topic/robotics.rss",
@@ -27,14 +28,23 @@ FEEDS = [
     "https://www.edn.com/feed/",
     "https://www.automationworld.com/rss.xml",
     "https://rsshub.app/twitter/keyword/encoder%20OR%20servo",
-
-    # 【新增】肉夹馍 / 深圳ts 专门源（Google News）
     "https://news.google.com/rss/search?q=%E8%82%89%E5%A4%B9%E9%A6%8D+when:7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
     "https://news.google.com/rss/search?q=%E6%B7%B1%E5%9C%B3ts+when:7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
-
-    # 【新增】肉夹馍 / 深圳ts 专门源（RSSHub Twitter）
     "https://rsshub.app/twitter/keyword/%E8%82%89%E5%A4%B9%E9%A6%8D",
     "https://rsshub.app/twitter/keyword/%E6%B7%B1%E5%9C%B3ts",
+]
+
+# —— 全网搜索查询词（按需增删）——
+SEARCH_QUERIES = [
+    "编码器 新品 发布",
+    "旋转编码器 2026",
+    "伺服电机 编码器 上市",
+    "磁编码器 技术方案",
+    "rotary encoder new product launch",
+    "servo encoder 2026",
+    "position sensor encoder release",
+    "肉夹馍",
+    "深圳ts",
 ]
 
 ENCODER_KW = [
@@ -44,7 +54,6 @@ ENCODER_KW = [
     "堡盟", "西克", "倍加福", "图尔克", "易福门", "库伯勒", "禹衡", "奥通", "瑞普",
     "汇川", "禾川", "埃斯顿", "鸣志", "雷赛", "步科", "纳芯微", "赛卓", "麦歌恩",
     "多维科技", "矽睿", "明皜", "伺服电机", "运动控制", "机械臂", "肉夹馍", "深圳ts",
-
     "encoder", "rotary encoder", "absolute encoder", "incremental encoder",
     "magnetic encoder", "optical encoder", "capacitive encoder", "inductive encoder",
     "hollow shaft", "multi-turn", "single-turn", "servo encoder", "motor encoder",
@@ -186,6 +195,7 @@ def source_label(feed_url, fallback):
 
 items = []
 
+# —— 第一步：原有 RSS 抓取（不变）——
 for feed_url in FEEDS:
     is_twitter = ("rsshub" in feed_url.lower()) or ("twitter" in feed_url.lower())
     try:
@@ -263,6 +273,58 @@ for feed_url in FEEDS:
     except Exception as ex:
         print("feed error:", feed_url, ex)
 
+# —— 第二步：全网搜索（新增）——
+print("\n[WEB SEARCH] starting...")
+
+for q in SEARCH_QUERIES:
+    try:
+        result = search_sync(q, limit=10)
+        print(f"[SEARCH] query={q!r} ok={result.ok} hits={len(result.hits)} "
+              f"succeeded={result.succeeded} failed={list(result.failed.keys())}")
+
+        for hit_obj in result.hits:
+            title = (hit_obj.title or "").strip()
+            snippet = (getattr(hit_obj, "snippet", "") or "").strip()
+            link = (hit_obj.url or "").strip()
+
+            if not title or not link:
+                continue
+
+            summary = clean_html(snippet)[:250]
+            text = f"{title} {summary}"
+
+            if not hit(text, ENCODER_KW):
+                continue
+
+            if is_audio_codec(text) or hit(text, VIDEO_CODEC_KW) or is_ai_model(text):
+                print("  [WEB] FILTERED(audio/video/ai):", title[:80])
+                continue
+
+            if not hit(text, HARDWARE_KW):
+                print("  [WEB] FILTERED(no-hw):", title[:80])
+                continue
+
+            sc = score_item(title, summary)
+            if sc <= 0:
+                continue
+
+            items.append({
+                "title": title,
+                "link": link,
+                "summary": summary,
+                "source": f"全网搜索({q})",
+                "published": "",
+                "ts": dt.datetime.now(dt.timezone.utc).timestamp(),
+                "score": sc,
+                "cat": classify(title, summary),
+            })
+
+            print("  [WEB] KEPT:", title[:80], "| cat=", classify(title, summary), "| score=", sc)
+
+    except Exception as ex:
+        print("[SEARCH] error:", q, ex)
+
+# —— 以下逻辑完全不变 ——
 print("\n[SUMMARY] items by source:")
 for src, cnt in Counter(it["source"] for it in items).most_common():
     print(f"  {src}: {cnt}")
@@ -289,7 +351,7 @@ for it in uniq:
 today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).strftime("%Y-%m-%d")
 
 parts = [
-    f"<h2>编码器每日简报 {today}（新品优先·中文）</h2>",
+    f"<h2>编码器每日简报 {today}（全网搜·新品优先）</h2>",
     "<p style='color:#555;'>覆盖：编码器 / 旋转编码器 / 绝对值 / 磁/光/电容/电感 / 伺服电机编码器 / "
     "位置角度传感器 / 运动控制 / 机器人 / 伺服。</p >",
     "<hr>"
@@ -329,7 +391,7 @@ if not SMTP_USER or not SMTP_PASS:
     raise SystemExit("缺少 SMTP_USER / SMTP_PASS")
 
 msg = MIMEText(html_body, "html", "utf-8")
-msg["Subject"] = Header(f"编码器每日简报 {today}｜新品优先", "utf-8")
+msg["Subject"] = Header(f"编码器每日简报 {today}｜全网搜·新品优先", "utf-8")
 msg["From"] = SMTP_USER
 msg["To"] = MAIL_TO
 
