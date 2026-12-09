@@ -3,13 +3,13 @@ import re
 import html
 import smtplib
 import datetime as dt
+import urllib.parse
+import urllib.request
 from collections import Counter
 from email.mime.text import MIMEText
 from email.header import Header
 
 import feedparser
-# 使用 duckduckgo-search 替代 webless，更轻量稳定
-from duckduckgo_search import DDGS
 
 SMTP_HOST = os.getenv("SMTP_HOST", "smtp.126.com")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "465"))
@@ -17,10 +17,28 @@ SMTP_USER = os.getenv("SMTP_USER")
 SMTP_PASS = os.getenv("SMTP_PASS")
 MAIL_TO = os.getenv("MAIL_TO", "harrywong2005@126.com")
 
-# —— 原有静态 RSS 源保留 ——
+# ================= 搜索词与源配置 =================
+
+# 1. 动态生成的 Google News RSS 查询词（包含你的特定词）
+GOOGLE_NEWS_QUERIES = [
+    "编码器", "旋转编码器", "绝对值编码器", "伺服电机", "运动控制", "机械臂",
+    "encoder", "rotary encoder", "servo motor", "motion control", "robotics",
+    "肉夹馍", "深圳ts"  # 恢复特定追踪词
+]
+
+# 2. 动态生成的 Bing 网页搜索查询词
+BING_QUERIES = [
+    "编码器 新品 发布",
+    "伺服电机 运动控制 技术",
+    "rotary encoder new product 2026",
+    "servo drive launch",
+    "industrial actuator motion control",
+    "肉夹馍", 
+    "深圳ts"
+]
+
+# 3. 你原有的固定 RSS 源保留
 FEEDS = [
-    "https://news.google.com/rss/search?q=%E7%BC%96%E7%A0%81%E5%99%A8+OR+%E4%BC%BA%E6%9C%8D%E7%94%B5%E6%9C%BA+OR+%E8%BF%90%E5%8A%A8%E6%8E%A7%E5%88%B6+when:7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
-    "https://news.google.com/rss/search?q=encoder+OR+servo+OR+actuator+when:7d&hl=en-US&gl=US&ceid=US:en",
     "https://spectrum.ieee.org/feeds/topic/robotics.rss",
     "https://www.therobotreport.com/feed/",
     "https://www.controleng.com/feed/",
@@ -29,24 +47,9 @@ FEEDS = [
     "https://www.edn.com/feed/",
     "https://www.automationworld.com/rss.xml",
     "https://rsshub.app/twitter/keyword/encoder%20OR%20servo",
-    "https://news.google.com/rss/search?q=%E8%82%89%E5%A4%B9%E9%A6%8D+when:7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
-    "https://news.google.com/rss/search?q=%E6%B7%B1%E5%9C%B3ts+when:7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
-    "https://rsshub.app/twitter/keyword/%E8%82%89%E5%A4%B9%E9%A6%8D",
-    "https://rsshub.app/twitter/keyword/%E6%B7%B1%E5%9C%B3ts",
 ]
 
-# —— 全网搜索查询词 ——
-SEARCH_QUERIES = [
-    "编码器 新品 发布",
-    "旋转编码器 2026",
-    "伺服电机 编码器 上市",
-    "磁编码器 技术方案",
-    "rotary encoder new product launch",
-    "servo encoder 2026",
-    "position sensor encoder release",
-    "肉夹馍",
-    "深圳ts",
-]
+# ================= 关键词配置 =================
 
 ENCODER_KW = [
     "编码器", "旋转编码器", "绝对值编码器", "增量式编码器", "磁编码器", "光编码器",
@@ -54,7 +57,8 @@ ENCODER_KW = [
     "电机编码器", "位置传感器", "角度传感器", "旋变", "多摩川", "海德汉", "雷尼绍",
     "堡盟", "西克", "倍加福", "图尔克", "易福门", "库伯勒", "禹衡", "奥通", "瑞普",
     "汇川", "禾川", "埃斯顿", "鸣志", "雷赛", "步科", "纳芯微", "赛卓", "麦歌恩",
-    "多维科技", "矽睿", "明皜", "伺服电机", "运动控制", "机械臂", "肉夹馍", "深圳ts",
+    "多维科技", "矽睿", "明皜", "伺服电机", "运动控制", "机械臂", 
+    "肉夹馍", "深圳ts", # 恢复
     "encoder", "rotary encoder", "absolute encoder", "incremental encoder",
     "magnetic encoder", "optical encoder", "capacitive encoder", "inductive encoder",
     "hollow shaft", "multi-turn", "single-turn", "servo encoder", "motor encoder",
@@ -94,7 +98,7 @@ AI_MODEL_KW = [
 HARDWARE_KW = [
     "旋转", "绝对值", "增量", "磁", "光电", "霍尔", "轴", "转速", "角度",
     "位置", "伺服", "电机", "运动控制", "机械臂", "传感器", "分辨率", "精度",
-    "肉夹馍", "深圳ts",
+    "肉夹馍", "深圳ts", # 恢复
     "rotary", "absolute", "incremental", "magnetic", "optical", "hall",
     "shaft", "speed", "angle", "position", "servo", "motor",
     "motion control", "robot", "sensor", "resolution", "accuracy",
@@ -127,11 +131,11 @@ PAPER_KW = [
     "paper", "patent", "study", "research", "journal", "conference",
 ]
 
+# ================= 核心工具函数 =================
 
 def hit(text, kws):
     t = text.lower()
     return any(k.lower() in t for k in kws)
-
 
 def is_audio_codec(text):
     t = text.lower()
@@ -141,10 +145,8 @@ def is_audio_codec(text):
     has_enc = any(w in t for w in ["encoder", "encoders", "encoding", "编码器", "编码"])
     return has_audio and has_enc
 
-
 def is_ai_model(text):
     return hit(text, AI_MODEL_KW)
-
 
 def score_item(title, summary):
     text = f"{title} {summary}"
@@ -163,7 +165,6 @@ def score_item(title, summary):
         s += 1
     return s
 
-
 def classify(title, summary):
     text = f"{title} {summary}"
     if hit(text, NEW_KW):
@@ -176,7 +177,6 @@ def classify(title, summary):
         return "技术"
     return "其他"
 
-
 def clean_html(raw_html):
     if not raw_html:
         return ""
@@ -186,159 +186,106 @@ def clean_html(raw_html):
     cleantext = cleantext.replace('\xa0', ' ')
     return cleantext.strip()
 
+def extract_domain(url):
+    try:
+        return urllib.parse.urlparse(url).netloc.replace("www.", "")
+    except:
+        return "Web"
 
-def source_label(feed_url, fallback):
-    u = feed_url.lower()
-    if "rsshub" in u or "twitter" in u or "x.com" in u:
-        return "Twitter/RSSHub"
-    return fallback
-
-
+# ================= 第一步：处理 RSS 源 =================
 items = []
 
-# —— 第一步：原有 RSS 抓取（不变）——
+def process_entry(title, summary, link, source_title, feed_url, default_pub=""):
+    if not title or not link:
+        return
+    
+    # 处理 Google News 的标题格式 "标题 - 来源"
+    if "Google" in source_title and " - " in title:
+        title_parts = title.rsplit(" - ", 1)
+        title = title_parts[0].strip()
+        real_source = title_parts[1].strip()
+    else:
+        real_source = extract_domain(link) if source_title == "Bing" else source_title
+
+    summary = clean_html(summary)[:250]
+    text = f"{title} {summary}"
+
+    # 过滤逻辑：必须有硬件词汇（含肉夹馍等），且不是纯音视频/AI
+    if not hit(text, HARDWARE_KW):
+        return
+    if is_audio_codec(text) or hit(text, VIDEO_CODEC_KW) or is_ai_model(text):
+        return
+
+    sc = score_item(title, summary)
+    if sc <= 0:
+        return
+
+    items.append({
+        "title": title,
+        "link": link,
+        "summary": summary,
+        "source": real_source,
+        "published": default_pub,
+        "ts": dt.datetime.now(dt.timezone.utc).timestamp(),
+        "score": sc,
+        "cat": classify(title, summary),
+    })
+
+print("[START] Gathering RSS and Web Searches...")
+
+# 1. 跑原有的静态 RSS
 for feed_url in FEEDS:
-    is_twitter = ("rsshub" in feed_url.lower()) or ("twitter" in feed_url.lower())
     try:
         feed = feedparser.parse(feed_url)
-        source_title = feed.feed.get("title", feed_url)
-
-        print(f"[FEED] {feed_url}")
-        print(f"       entries={len(feed.entries)} bozo={feed.bozo} "
-              f"status={feed.get('status')} source_title={source_title!r}")
-
+        print(f"[FEED] {feed_url} -> {len(feed.entries)} entries")
         for e in feed.entries[:30]:
-            raw_title = e.get("title", "")
-            raw_summary = e.get("summary", "") or e.get("description", "")
-            link = e.get("link", "")
-
-            if is_twitter:
-                print("  [TW] raw:", (raw_title or "")[:80])
-
-            if "Google" in source_title and " - " in raw_title:
-                title_parts = raw_title.rsplit(" - ", 1)
-                title = title_parts[0].strip()
-                real_source = title_parts[1].strip()
-            else:
-                title = raw_title.strip()
-                real_source = source_title
-
-            summary = clean_html(raw_summary)[:250]
-
-            if not link or not title:
-                continue
-
-            text = f"{title} {summary}"
-            if not hit(text, ENCODER_KW):
-                if is_twitter:
-                    print("  [TW] SKIP(no-encoder-kw):", title[:80])
-                continue
-
-            if is_audio_codec(text) or hit(text, VIDEO_CODEC_KW) or is_ai_model(text):
-                print("FILTERED(audio/video/ai):", title)
-                continue
-
-            if not hit(text, HARDWARE_KW):
-                print("FILTERED(no-hw):", title)
-                continue
-
-            sc = score_item(title, summary)
-            if sc <= 0:
-                if is_twitter:
-                    print("  [TW] SKIP(score<=0):", title[:80])
-                continue
-
-            published = e.get("published", "") or e.get("updated", "")
-            ts = 0
-            if getattr(e, "published_parsed", None):
-                ts = dt.datetime(*e.published_parsed[:6], tzinfo=dt.timezone.utc).timestamp()
-            elif getattr(e, "updated_parsed", None):
-                ts = dt.datetime(*e.updated_parsed[:6], tzinfo=dt.timezone.utc).timestamp()
-
-            final_source = source_label(feed_url, real_source)
-
-            items.append({
-                "title": title,
-                "link": link,
-                "summary": summary,
-                "source": final_source,
-                "published": published,
-                "ts": ts,
-                "score": sc,
-                "cat": classify(title, summary),
-            })
-
-            if is_twitter:
-                print("  [TW] KEPT:", title[:80], "| cat=", classify(title, summary), "| score=", sc)
-
+            pub = e.get("published", "") or e.get("updated", "")
+            process_entry(e.get("title", ""), e.get("summary", ""), e.get("link", ""), feed.feed.get("title", feed_url), feed_url, pub)
     except Exception as ex:
-        print("feed error:", feed_url, ex)
+        print(f"[FEED ERROR] {feed_url}: {ex}")
 
-# —— 第二步：全网搜索（新增）——
-print("\n[WEB SEARCH] starting...")
+# 2. 动态跑 Google News RSS 搜索
+for q in GOOGLE_NEWS_QUERIES:
+    encoded_q = urllib.parse.quote(f"{q} when:7d")
+    url = f"https://news.google.com/rss/search?q={encoded_q}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"
+    try:
+        feed = feedparser.parse(url)
+        print(f"[G-NEWS] {q} -> {len(feed.entries)} entries")
+        for e in feed.entries[:15]:
+            pub = e.get("published", "") or e.get("updated", "")
+            process_entry(e.get("title", ""), e.get("summary", ""), e.get("link", ""), "Google News", url, pub)
+    except Exception as ex:
+        print(f"[G-NEWS ERROR] {q}: {ex}")
 
-try:
-    with DDGS() as ddgs:
-        for q in SEARCH_QUERIES:
-            try:
-                # 获取搜索结果
-                results = list(ddgs.text(q, max_results=10))
-                print(f"[SEARCH] query={q!r} hits={len(results)}")
+# 3. 爬取 Bing 网页搜索
+def fetch_bing(q):
+    url = f"https://www.bing.com/search?q={urllib.parse.quote(q)}"
+    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36'})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as response:
+            html_content = response.read().decode('utf-8', errors='ignore')
+            blocks = re.findall(r'<li class="b_algo".*?</li>', html_content, re.DOTALL)
+            for block in blocks:
+                title_match = re.search(r'<h2><a href="(.*?)"[^>]*>(.*?)</a></h2>', block)
+                snippet_match = re.search(r'<p[^>]*>(.*?)</p>', block)
+                if title_match:
+                    link = title_match.group(1)
+                    title = clean_html(title_match.group(2))
+                    snippet = clean_html(snippet_match.group(1)) if snippet_match else ""
+                    process_entry(title, snippet, link, "Bing 搜索", url)
+    except Exception as ex:
+        print(f"[BING ERROR] {q}: {ex}")
 
-                for hit_obj in results:
-                    title = (hit_obj.get("title") or "").strip()
-                    snippet = (hit_obj.get("body") or "").strip()
-                    link = (hit_obj.get("href") or "").strip()
+for q in BING_QUERIES:
+    print(f"[BING] fetching: {q}")
+    fetch_bing(q)
 
-                    if not title or not link:
-                        continue
+# ================= 第二步：去重与排序 =================
 
-                    summary = clean_html(snippet)[:250]
-                    text = f"{title} {summary}"
-
-                    if not hit(text, ENCODER_KW):
-                        continue
-
-                    if is_audio_codec(text) or hit(text, VIDEO_CODEC_KW) or is_ai_model(text):
-                        print("  [WEB] FILTERED(audio/video/ai):", title[:80])
-                        continue
-
-                    if not hit(text, HARDWARE_KW):
-                        print("  [WEB] FILTERED(no-hw):", title[:80])
-                        continue
-
-                    sc = score_item(title, summary)
-                    if sc <= 0:
-                        continue
-
-                    items.append({
-                        "title": title,
-                        "link": link,
-                        "summary": summary,
-                        "source": f"全网搜索({q})",
-                        "published": "",
-                        "ts": dt.datetime.now(dt.timezone.utc).timestamp(),
-                        "score": sc,
-                        "cat": classify(title, summary),
-                    })
-
-                    print("  [WEB] KEPT:", title[:80], "| cat=", classify(title, summary), "| score=", sc)
-
-            except Exception as ex:
-                print("[SEARCH] query error:", q, ex)
-
-except Exception as e:
-    print("[SEARCH] DDGS init error:", e)
-
-# —— 以下逻辑完全不变 ——
-print("\n[SUMMARY] items by source:")
-for src, cnt in Counter(it["source"] for it in items).most_common():
-    print(f"  {src}: {cnt}")
-print(f"[SUMMARY] total items = {len(items)}\n")
+print(f"\n[SUMMARY] Total raw items = {len(items)}")
 
 seen = set()
 uniq = []
-
 for it in sorted(items, key=lambda x: (x["score"], x["ts"]), reverse=True):
     key = re.sub(r'\W+', '', it["title"].lower())[:40]
     if key in seen:
@@ -346,20 +293,22 @@ for it in sorted(items, key=lambda x: (x["score"], x["ts"]), reverse=True):
     seen.add(key)
     uniq.append(it)
 
+# 限制每个分类最大显示数量，保持 15 条，让内容看起来更多
 cat_order = ["新品", "技术", "市场", "论文专利", "其他"]
 grouped = {c: [] for c in cat_order}
 
 for it in uniq:
     c = it["cat"] if it["cat"] in grouped else "其他"
-    if len(grouped[c]) < 8:
+    if len(grouped[c]) < 15:
         grouped[c].append(it)
+
+# ================= 第三步：生成 HTML 邮件 =================
 
 today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).strftime("%Y-%m-%d")
 
 parts = [
-    f"<h2>编码器每日简报 {today}（全网搜·新品优先）</h2>",
-    "<p style='color:#555;'>覆盖：编码器 / 旋转编码器 / 绝对值 / 磁/光/电容/电感 / 伺服电机编码器 / "
-    "位置角度传感器 / 运动控制 / 机器人 / 伺服。</p >",
+    f"<h2>工业与运动控制每日简报 {today}（全网聚合）</h2>",
+    "<p style='color:#555;'>覆盖：编码器 / 伺服电机 / 运动控制 / 机器人 / 肉夹馍 / 深圳ts。</p>",
     "<hr>"
 ]
 
@@ -368,7 +317,7 @@ for c in cat_order:
     if not arr:
         continue
 
-    parts.append(f"<h3 style='color:#0056b3;'>{c}</h3><ol>")
+    parts.append(f"<h3 style='color:#0056b3;'>{c} <span style='font-size:14px;color:#888;'>({len(arr)}条)</span></h3><ol>")
 
     for it in arr:
         title = html.escape(it["title"])
@@ -388,16 +337,16 @@ for c in cat_order:
     parts.append("</ol>")
 
 if not any(grouped.values()):
-    parts.append("<p>今天没有抓到匹配条目，可能是源暂时不可用或关键词过窄。</p >")
+    parts.append("<p>今天没有抓到匹配条目，可能是源暂时不可用或关键词过窄。</p>")
 
-parts.append("<hr><p style='color:#999;font-size:12px;'>由自动脚本生成。</p >")
+parts.append("<hr><p style='color:#999;font-size:12px;'>由自动脚本生成。</p>")
 html_body = "\n".join(parts)
 
 if not SMTP_USER or not SMTP_PASS:
     raise SystemExit("缺少 SMTP_USER / SMTP_PASS")
 
 msg = MIMEText(html_body, "html", "utf-8")
-msg["Subject"] = Header(f"编码器每日简报 {today}｜全网搜·新品优先", "utf-8")
+msg["Subject"] = Header(f"工业与运动控制简报 {today}｜全网聚合", "utf-8")
 msg["From"] = SMTP_USER
 msg["To"] = MAIL_TO
 
