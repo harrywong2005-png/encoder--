@@ -11,14 +11,16 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
       - name: Install deps
-        run: pip install feedparser
+        run: |
+          python -m pip install --upgrade pip
+          pip install feedparser duckduckgo-search
 
       - name: Send brief
         run: python encoder_daily.py
